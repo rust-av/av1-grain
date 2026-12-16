@@ -118,12 +118,11 @@ fn parse_segments(lines: &[LineFields<'_>]) -> anyhow::Result<Vec<GrainTableSegm
 
     while let Some(line) = lines.get(index) {
         let (tag, _) = line.split()?;
-        if tag != "E" {
-            if saw_segment {
-                break;
-            }
-            anyhow::bail!("line {}: expected E line, got {tag}", line.line_no);
-        }
+        anyhow::ensure!(
+            tag == "E",
+            "line {}: expected E line, got {tag}",
+            line.line_no
+        );
 
         saw_segment = true;
         let e_params = e_params(line)?;
@@ -224,7 +223,7 @@ struct EParams {
 
 fn e_params(line: &LineFields<'_>) -> anyhow::Result<EParams> {
     let values = expect_tag(line, "E")?;
-    let [start, end, apply, seed, _dynamic_grain] = values else {
+    let [start, end, apply, seed, dynamic_grain] = values else {
         anyhow::bail!(
             "line {}: expected 5 values on E line, got {}",
             line.line_no,
@@ -247,6 +246,12 @@ fn e_params(line: &LineFields<'_>) -> anyhow::Result<EParams> {
     let seed = seed.parse::<u16>().map_err(|error| {
         anyhow::anyhow!(
             "line {}: failed to parse random_seed: {error}",
+            line.line_no
+        )
+    })?;
+    let _dynamic_grain = dynamic_grain.parse::<u8>().map_err(|error| {
+        anyhow::anyhow!(
+            "line {}: failed to parse dynamic_grain: {error}",
             line.line_no
         )
     })?;
@@ -384,6 +389,21 @@ fn p_params(line: &LineFields<'_>) -> anyhow::Result<PParams> {
         "line {}: ar_coeff_shift must be between 6 and 9",
         line.line_no
     );
+    anyhow::ensure!(
+        params.grain_scale_shift <= 3,
+        "line {}: grain_scale_shift must be between 0 and 3",
+        line.line_no
+    );
+    anyhow::ensure!(
+        params.cb_offset <= 511,
+        "line {}: cb_offset must be between 0 and 511",
+        line.line_no
+    );
+    anyhow::ensure!(
+        params.cr_offset <= 511,
+        "line {}: cr_offset must be between 0 and 511",
+        line.line_no
+    );
 
     Ok(params)
 }
@@ -413,11 +433,19 @@ fn s_params<const N: usize>(
         line.line_no
     );
 
-    let mut output = ArrayVec::new();
+    let mut output: ArrayVec<[u8; 2], N> = ArrayVec::new();
     for point in points.chunks_exact(2) {
         let [x, y] = point else {
             unreachable!("chunks_exact(2) only yields two-value chunks");
         };
+        if let Some(prev) = output.last() {
+            anyhow::ensure!(
+                *x > prev[0],
+                "line {}: {label} scaling point x-values must be strictly increasing ({x} <= {})",
+                line.line_no,
+                prev[0]
+            );
+        }
         output.push([*x, *y]);
     }
     Ok(output)
@@ -702,5 +730,79 @@ E 0 100 1 7391 1
             err.to_string()
                 .contains("expected at most 14 Y-plane points")
         );
+    }
+
+    #[test]
+    fn parse_rejects_out_of_range_p_params() {
+        let bad_grain_scale = r#"filmgrn1
+E 0 100 1 7391 1
+  p 0 6 4 8 0 1 0 0 0 0 0 0
+  sY 0
+  sCb 0
+  sCr 0
+  cY
+  cCb 0
+  cCr 0
+"#;
+        let err = parse_grain_table(bad_grain_scale).expect_err("grain_scale_shift > 3 should fail");
+        assert!(err.to_string().contains("grain_scale_shift"));
+
+        let bad_cb_offset = r#"filmgrn1
+E 0 100 1 7391 1
+  p 0 6 0 8 0 1 0 0 512 0 0 0
+  sY 0
+  sCb 0
+  sCr 0
+  cY
+  cCb 0
+  cCr 0
+"#;
+        let err = parse_grain_table(bad_cb_offset).expect_err("cb_offset > 511 should fail");
+        assert!(err.to_string().contains("cb_offset"));
+
+        let bad_cr_offset = r#"filmgrn1
+E 0 100 1 7391 1
+  p 0 6 0 8 0 1 0 0 0 0 0 512
+  sY 0
+  sCb 0
+  sCr 0
+  cY
+  cCb 0
+  cCr 0
+"#;
+        let err = parse_grain_table(bad_cr_offset).expect_err("cr_offset > 511 should fail");
+        assert!(err.to_string().contains("cr_offset"));
+    }
+
+    #[test]
+    fn parse_rejects_non_increasing_scaling_points() {
+        let input = r#"filmgrn1
+E 0 100 1 7391 1
+  p 0 6 0 8 0 1 0 0 0 0 0 0
+  sY 2 10 5 10 8
+  sCb 0
+  sCr 0
+  cY
+  cCb 0
+  cCr 0
+"#;
+        let err = parse_grain_table(input).expect_err("duplicate x-value should fail");
+        assert!(err.to_string().contains("strictly increasing"));
+    }
+
+    #[test]
+    fn parse_rejects_invalid_dynamic_grain_and_trailing_garbage() {
+        let bad_dynamic = r#"filmgrn1
+E 0 100 0 7391 invalid
+"#;
+        let err = parse_grain_table(bad_dynamic).expect_err("invalid dynamic_grain should fail");
+        assert!(err.to_string().contains("dynamic_grain"));
+
+        let trailing = r#"filmgrn1
+E 0 100 0 7391 1
+X 100 200 0 7391 1
+"#;
+        let err = parse_grain_table(trailing).expect_err("trailing non-E line should fail");
+        assert!(err.to_string().contains("expected E line"));
     }
 }
