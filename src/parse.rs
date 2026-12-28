@@ -744,7 +744,8 @@ E 0 100 1 7391 1
   cCb 0
   cCr 0
 "#;
-        let err = parse_grain_table(bad_grain_scale).expect_err("grain_scale_shift > 3 should fail");
+        let err =
+            parse_grain_table(bad_grain_scale).expect_err("grain_scale_shift > 3 should fail");
         assert!(err.to_string().contains("grain_scale_shift"));
 
         let bad_cb_offset = r#"filmgrn1
