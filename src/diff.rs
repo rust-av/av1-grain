@@ -148,3 +148,37 @@ fn verify_dimensions_match(source: &Frame<u8>, denoised: &Frame<u8>) -> Result<(
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use num_rational::Rational64;
+    use v_frame::{chroma::ChromaSubsampling, frame::FrameBuilder};
+
+    use super::DiffGenerator;
+
+    #[test]
+    fn diff_frame_handles_narrow_trailing_block_without_underflow() {
+        let cases = [
+            (33, 32, ChromaSubsampling::Monochrome),
+            (34, 32, ChromaSubsampling::Monochrome),
+            (34, 32, ChromaSubsampling::Yuv420),
+            (34, 32, ChromaSubsampling::Yuv422),
+            (33, 32, ChromaSubsampling::Yuv444),
+        ];
+
+        for (width, height, subsampling) in cases {
+            let mut source = FrameBuilder::new(width, height, subsampling, 8)
+                .build::<u8>()
+                .expect("valid source frame");
+            let mut denoised = FrameBuilder::new(width, height, subsampling, 8)
+                .build::<u8>()
+                .expect("valid denoised frame");
+            source.y_plane.data_mut().fill(16);
+            denoised.y_plane.data_mut().fill(16);
+
+            let mut diff = DiffGenerator::new(Rational64::new(24, 1), 8, 8);
+            diff.diff_frame(&source, &denoised)
+                .expect("diff_frame should not fail on narrow trailing block");
+        }
+    }
+}

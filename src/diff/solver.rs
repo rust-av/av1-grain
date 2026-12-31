@@ -842,15 +842,17 @@ impl NoiseModel {
                         NOISE_MODEL_LAG
                     };
                 let y_end = ((frame_dims.1 >> dec.1) - by * block_h).min(block_h);
-                let x_end = ((frame_dims.0 >> dec.0) - bx * block_w - NOISE_MODEL_LAG).min(
-                    if bx + 1 < num_blocks_w
-                        && *unsafe { flat_blocks.get_unchecked(flat_block_index + 1) } > 0
-                    {
-                        block_w
-                    } else {
-                        block_w - NOISE_MODEL_LAG
-                    },
-                );
+                let x_end = ((frame_dims.0 >> dec.0) - bx * block_w)
+                    .saturating_sub(NOISE_MODEL_LAG)
+                    .min(
+                        if bx + 1 < num_blocks_w
+                            && *unsafe { flat_blocks.get_unchecked(flat_block_index + 1) } > 0
+                        {
+                            block_w
+                        } else {
+                            block_w - NOISE_MODEL_LAG
+                        },
+                    );
                 for y in y_start..y_end {
                     for x in x_start..x_end {
                         let val = extract_ar_row(
